@@ -1,0 +1,146 @@
+
+networks:
+  ecidade:
+    driver: bridge
+
+services:
+    web:
+        build:
+            context: ./docker
+            dockerfile: Dockerfile
+        extra_hosts:
+            - 'host.docker.internal:host-gateway'
+        environment:
+          DB_SERVIDOR: bd
+          DB_PORTA: '${DB_PORTA:-5432}'
+          COMPOSER_INSTALL_ON_START: '${COMPOSER_INSTALL_ON_START:-1}'
+        volumes:
+            - './:/var/www/html'
+        networks:
+          - ecidade
+        ports:
+          - '${APP_PORT:-8282}:80'
+        depends_on:
+          bd:
+            condition: service_healthy
+
+    bd:
+      image: ecidadecontass:bd
+      restart: always
+      ports:
+        - "${DB_PORTA:-5432}:5432"
+      build:
+        context: ./docker/bd
+        x-bake:
+          no-cache: true
+      environment:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: postgres
+        POSTGRES_INITDB_ARGS: '--encoding=UTF8 --lc-collate=C --lc-ctype=C'
+      volumes:
+        - ./docker/scripts/iniciarbd.sql:/docker-entrypoint-initdb.d/iniciarbd.sql
+        - './docker/bd/pgsql:/var/lib/postgresql/data'
+      networks:
+        - ecidade
+      healthcheck:
+        test: [ "CMD-SHELL", "pg_isready -U ecidade" ]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+
+    adminer:
+      image: adminer:latest
+      restart: always
+      environment:
+        ADMINER_DEFAULT_SERVER: bd
+        ADMINER_DEFAULT_USER: ecidade
+        ADMINER_DEFAULT_PASSWORD: ecidade
+        ADMINER_DEFAULT_TYPE: postgresql
+        ADMINER_DEFAULT_PORT: "${DB_PORTA:-5432}:5432"
+        ADMINER_DEFAULT_DB: ecidade_utf8
+      networks:
+        - ecidade
+      ports:
+        - "${ADMINER_PORT:-8484}:8080"
+      depends_on:
+        bd:
+          condition: service_healthy
+
+    transparencia:
+      image: webdevops/php-apache:5.6
+      restart: always
+      environment:
+        WEB_DOCUMENT_ROOT: /var/www/html/app/webroot
+        WEB_DOCUMENT_INDEX: index.php
+        TRANSPARENCIA_DB_HOST: '${TRANSPARENCIA_DB_HOST:-bd}'
+        TRANSPARENCIA_DB_PORT: '${TRANSPARENCIA_DB_PORT:-5432}'
+        TRANSPARENCIA_DB_DATABASE: '${TRANSPARENCIA_DB_DATABASE:-ecidade_utf8}'
+        TRANSPARENCIA_DB_USERNAME: '${TRANSPARENCIA_DB_USERNAME:-ecidade}'
+        TRANSPARENCIA_DB_PASSWORD: '${TRANSPARENCIA_DB_PASSWORD:-ecidade}'
+        TRANSPARENCIA_DB_SCHEMA: '${TRANSPARENCIA_DB_SCHEMA:-transparencia}'
+      volumes:
+        - './transparencia:/var/www/html'
+      networks:
+        - ecidade
+      ports:
+        - "${TRANSPARENCIA_PORT:-8383}:80"
+      depends_on:
+        bd:
+          condition: service_healthy
+
+    online:
+      image: webdevops/php-apache:5.6
+      restart: always
+      environment:
+        WEB_DOCUMENT_ROOT: /var/www/html
+        WEB_DOCUMENT_INDEX: index.php
+        ONLINE_DB_HOST: '${ONLINE_DB_HOST:-bd}'
+        ONLINE_DB_PORT: '${ONLINE_DB_PORT:-5432}'
+        ONLINE_DB_DATABASE: '${ONLINE_DB_DATABASE:-ecidade_utf8}'
+        ONLINE_DB_USERNAME: '${ONLINE_DB_USERNAME:-ecidade}'
+        ONLINE_DB_PASSWORD: '${ONLINE_DB_PASSWORD:-ecidade}'
+        ONLINE_DB_INSTITUICAO: '${ONLINE_DB_INSTITUICAO:-1}'
+      volumes:
+        - './online:/var/www/html'
+      networks:
+        - ecidade
+      ports:
+        - "${ONLINE_PORT:-8181}:80"
+      depends_on:
+        bd:
+          condition: service_healthy
+
+    nextcloud_db:
+      image: mariadb:10.11
+      restart: always
+      environment:
+        MARIADB_ROOT_PASSWORD: '${NEXTCLOUD_DB_ROOT_PASSWORD:-root}'
+        MARIADB_DATABASE: '${NEXTCLOUD_DB_NAME:-nextcloud}'
+        MARIADB_USER: '${NEXTCLOUD_DB_USER:-nextcloud}'
+        MARIADB_PASSWORD: '${NEXTCLOUD_DB_PASSWORD:-nextcloud}'
+      volumes:
+        - './docker/nextcloud/db:/var/lib/mysql'
+      networks:
+        - ecidade
+
+    nextcloud:
+      image: nextcloud:29-apache
+      restart: always
+      ports:
+        - "${NEXTCLOUD_PORT:-8585}:80"
+      environment:
+        MYSQL_HOST: nextcloud_db
+        MYSQL_DATABASE: '${NEXTCLOUD_DB_NAME:-nextcloud}'
+        MYSQL_USER: '${NEXTCLOUD_DB_USER:-nextcloud}'
+        MYSQL_PASSWORD: '${NEXTCLOUD_DB_PASSWORD:-nextcloud}'
+        NEXTCLOUD_ADMIN_USER: '${NEXTCLOUD_ADMIN_USER:-admin}'
+        NEXTCLOUD_ADMIN_PASSWORD: '${NEXTCLOUD_ADMIN_PASSWORD:-admin}'
+        NEXTCLOUD_TRUSTED_DOMAINS: '${NEXTCLOUD_TRUSTED_DOMAINS:-localhost}'
+      volumes:
+        - './docker/nextcloud/html:/var/www/html'
+        - './ecidade_login:/var/www/html/custom_apps/ecidade_login'
+        - './user_backend_sql_raw:/var/www/html/custom_apps/user_backend_sql_raw'
+      networks:
+        - ecidade
+      depends_on:
+        - nextcloud_db
